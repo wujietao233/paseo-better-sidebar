@@ -4,10 +4,26 @@ import { usePaseo, useWorkspace, type PluginSidebarViewProps, type WorkspaceRef 
 import { copyText, Icon, TextInput } from '@getpaseo/plugin/client/ui';
 import { ActionDialog, DialogButtons } from './action-dialog';
 import { ContextMenu, type MenuAction, type MenuPoint } from './context-menu';
+import { useSidebarText } from './messages';
 import { MoveDialog } from './move-dialog';
 import { SelectionMark, type WorkspaceSelection } from './workspace-selection';
 import { FeedbackPressable, InterfaceText as Text, interfaceFont, SidebarDetail, sidebarFontSizes, sidebarListStyles, sidebarRowMetrics, workspaceStatusColor } from './visuals';
-import { activityTimestamp, replyTime } from '../shared/activity';
+import { activityTimestamp } from '../shared/activity';
+
+type RowError = 'pinFailed' | 'copyDirectoryFailed' | 'copyBranchFailed' | 'renameFailed'
+  | 'addLabelFailed' | 'archiveFailed' | 'removeLabelFailed';
+
+function replyTime(timestamp: number | undefined, now: number, t: ReturnType<typeof useSidebarText>['t']): string {
+  if (timestamp === undefined) return '—';
+  if (!timestamp) return t('noReply');
+  const seconds = Math.max(0, (now - timestamp) / 1000);
+  if (seconds < 60) return t('justNow');
+  if (seconds < 3600) return t('minutesAgo', { count: Math.floor(seconds / 60) });
+  if (seconds < 86400) return t('hoursAgo', { count: Math.floor(seconds / 3600) });
+  if (seconds < 604800) return t('daysAgo', { count: Math.floor(seconds / 86400) });
+  if (seconds < 31536000) return t('weeksAgo', { count: Math.floor(seconds / 604800) });
+  return t('yearsAgo', { count: Math.floor(seconds / 31536000) });
+}
 
 type Dialog = 'rename' | 'labels' | 'archive' | 'move';
 
@@ -16,13 +32,14 @@ export function WorkspaceRow({ reference, view, replyFor, now, showReplyTime, se
   selection?: WorkspaceSelection;
   startSelection(reference: WorkspaceRef): void;
 }) {
+  const { t, language } = useSidebarText();
   const workspace = useWorkspace(reference);
   const paseo = usePaseo();
   const row = useRef<View>(null);
   const [anchor, setAnchor] = useState<MenuPoint | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [draft, setDraft] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<RowError | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   if (!workspace) return null;
@@ -33,14 +50,14 @@ export function WorkspaceRow({ reference, view, replyFor, now, showReplyTime, se
   const lastPrompt = activityTimestamp(workspace.lastPromptAt);
   const lastReply = replyFor(reference, lastPrompt);
   const sentMoreRecently = lastPrompt > (lastReply ?? 0);
-  const relativeTime = sentMoreRecently ? `发送 · ${replyTime(lastPrompt, now)}`
-    : lastReply ? `回复 · ${replyTime(lastReply, now)}` : replyTime(lastReply, now);
-  const absoluteTime = (value: number) => new Date(value).toLocaleString('zh-CN');
+  const relativeTime = sentMoreRecently ? t('sent', { time: replyTime(lastPrompt, now, t) })
+    : lastReply ? t('replied', { time: replyTime(lastReply, now, t) }) : replyTime(lastReply, now, t);
+  const absoluteTime = (value: number) => new Date(value).toLocaleString(language);
   const replyLabel = [
-    lastPrompt ? `用户最后发送 ${absoluteTime(lastPrompt)}` : null,
-    lastReply ? `模型最后回复 ${absoluteTime(lastReply)}`
-      : lastReply === 0 ? '暂无模型回复' : '暂未取得模型回复时间',
-  ].filter(Boolean).join('，');
+    lastPrompt ? t('lastPromptAt', { time: absoluteTime(lastPrompt) }) : null,
+    lastReply ? t('lastReplyAt', { time: absoluteTime(lastReply) })
+      : t(lastReply === 0 ? 'noReply' : 'replyTimeUnavailable'),
+  ].filter(Boolean).join(' · ');
   const checked = selection?.selected.has(reference.key) ?? false;
   const chosen = selection ? checked : view.active.workspace?.key === reference.key;
   const handle = paseo.workspaces.ref(reference);
@@ -51,7 +68,7 @@ export function WorkspaceRow({ reference, view, replyFor, now, showReplyTime, se
     setDraft(kind === 'rename' ? workspace.title || '' : '');
     setDialog(kind);
   };
-  const run = async (action: () => Promise<unknown>, failure: string) => {
+  const run = async (action: () => Promise<unknown>, failure: RowError) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -61,24 +78,24 @@ export function WorkspaceRow({ reference, view, replyFor, now, showReplyTime, se
     finally { pending.current = false; setBusy(false); }
   };
   const actions: MenuAction[] = [
-    { id: 'open', label: '打开工作区', onSelect: open },
-    { id: 'select', label: '多选工作区', onSelect: () => startSelection(reference) },
-    { id: 'move', label: '移动到项目…', onSelect: () => edit('move') },
-    { id: 'rename', label: '重命名工作区…', onSelect: () => edit('rename') },
-    { id: 'pin', label: workspace.pinnedAt ? '取消置顶' : '置顶工作区', onSelect: () => { void run(() => handle.setPinned(!workspace.pinnedAt), '暂时无法更新置顶状态。'); } },
-    { id: 'label', label: '编辑标签…', onSelect: () => edit('labels') },
-    { id: 'path', label: '复制工作目录', onSelect: () => { void run(() => copyText(workspace.directory), '暂时无法复制工作目录。'); } },
-    ...(workspace.branch ? [{ id: 'branch', label: '复制分支名', onSelect: () => { void run(() => copyText(workspace.branch!), '暂时无法复制分支名。'); } }] : []),
-    { id: 'archive', label: '归档工作区…', onSelect: () => edit('archive') },
+    { id: 'open', label: t('openWorkspace'), onSelect: open },
+    { id: 'select', label: t('selectWorkspaces'), onSelect: () => startSelection(reference) },
+    { id: 'move', label: t('moveToProjectMenu'), onSelect: () => edit('move') },
+    { id: 'rename', label: t('renameWorkspaceMenu'), onSelect: () => edit('rename') },
+    { id: 'pin', label: workspace.pinnedAt ? t('unpinWorkspace') : t('pinWorkspace'), onSelect: () => { void run(() => handle.setPinned(!workspace.pinnedAt), 'pinFailed'); } },
+    { id: 'label', label: t('editLabels'), onSelect: () => edit('labels') },
+    { id: 'path', label: t('copyDirectory'), onSelect: () => { void run(() => copyText(workspace.directory), 'copyDirectoryFailed'); } },
+    ...(workspace.branch ? [{ id: 'branch', label: t('copyBranch'), onSelect: () => { void run(() => copyText(workspace.branch!), 'copyBranchFailed'); } }] : []),
+    { id: 'archive', label: t('archiveWorkspaceMenu'), onSelect: () => edit('archive') },
   ];
   const submit = () => {
     const value = draft.trim();
-    if (dialog === 'rename') void run(() => handle.setTitle(value || null), '暂时无法保存工作区名称。');
-    if (dialog === 'labels' && value) void run(() => handle.setLabel(value, { assigned: true }), '暂时无法添加标签。');
+    if (dialog === 'rename') void run(() => handle.setTitle(value || null), 'renameFailed');
+    if (dialog === 'labels' && value) void run(() => handle.setLabel(value, { assigned: true }), 'addLabelFailed');
     if (dialog === 'archive') void run(async () => {
       const result = await handle.archive();
       if (result.error || !result.archivedAt) throw new Error();
-    }, '暂时无法归档工作区。');
+    }, 'archiveFailed');
   };
   const menuEvents = !selection && view.layout.platform === 'web' ? {
     onContextMenu: (event: { clientX: number; clientY: number; preventDefault(): void; stopPropagation(): void }) => {
@@ -110,27 +127,27 @@ export function WorkspaceRow({ reference, view, replyFor, now, showReplyTime, se
           <SidebarDetail label={relativeTime} color={c.foregroundMuted} fontSize={detailSize} accessibilityLabel={replyLabel} />
         </View>}
       </FeedbackPressable>
-      {!selection && <FeedbackPressable theme={view.theme} accessibilityRole="button" accessibilityLabel={`“${title}”的更多操作`}
+      {!selection && <FeedbackPressable theme={view.theme} accessibilityRole="button" accessibilityLabel={t('actionsForWorkspace', { title })}
         onPress={openMenu} disabled={busy} style={[sidebarListStyles.action, { width: actionWidth }]}>
         <Icon name="EllipsisVertical" size={view.layout.compact ? 17 : 14} color={c.foregroundMuted} />
       </FeedbackPressable>}
     </View>
     {!selection && <ContextMenu view={view} anchor={anchor} actions={actions} close={() => setAnchor(null)} />}
-    {error && !dialog && <Text accessibilityRole="alert" style={{ color: c.statusDanger, fontSize: fontSize.primary }}>{error}</Text>}
+    {error && !dialog && <Text accessibilityRole="alert" style={{ color: c.statusDanger, fontSize: fontSize.primary }}>{t(error)}</Text>}
     {dialog === 'move' && <MoveDialog view={view} reference={reference} title={title} close={() => setDialog(null)} />}
     {dialog && dialog !== 'move' && <ActionDialog view={view} busy={busy} close={() => setDialog(null)} open
-      title={dialog === 'rename' ? '重命名工作区' : dialog === 'labels' ? '工作区标签' : '归档工作区'}>
-      {dialog === 'archive' ? <Text style={{ color: c.foreground, fontSize: fontSize.primary }}>归档“{title}”及其中的对话？</Text> : <>
+      title={dialog === 'rename' ? t('renameWorkspace') : dialog === 'labels' ? t('workspaceLabels') : t('archiveWorkspace')}>
+      {dialog === 'archive' ? <Text style={{ color: c.foreground, fontSize: fontSize.primary }}>{t('confirmArchive', { title })}</Text> : <>
         {dialog === 'labels' && workspace.labels.map(label => <FeedbackPressable key={label} theme={view.theme} disabled={busy}
-          accessibilityLabel={`移除标签 ${label}`} onPress={() => { void run(() => handle.setLabel(label, { assigned: false }), '暂时无法移除标签。'); }}
+          accessibilityLabel={t('removeLabel', { label })} onPress={() => { void run(() => handle.setLabel(label, { assigned: false }), 'removeLabelFailed'); }}
           style={{ padding: 7, borderRadius: 4, alignSelf: 'flex-start' }}><Text style={{ color: c.foreground, fontSize: fontSize.primary }}>{label} ×</Text></FeedbackPressable>)}
-        <TextInput accessibilityLabel={dialog === 'rename' ? '工作区名称' : '新标签'} value={draft}
-          onChangeText={setDraft} placeholder={dialog === 'rename' ? workspace.name : '新标签'} style={[interfaceFont, { fontSize: fontSize.primary }]}
+        <TextInput accessibilityLabel={dialog === 'rename' ? t('workspaceName') : t('newLabel')} value={draft}
+          onChangeText={setDraft} placeholder={dialog === 'rename' ? workspace.name : t('newLabel')} style={[interfaceFont, { fontSize: fontSize.primary }]}
           autoFocus editable={!busy} maxLength={120} onSubmitEditing={submit} />
       </>}
-      {error && <Text accessibilityRole="alert" style={{ color: c.statusDanger, fontSize: fontSize.primary }}>{error}</Text>}
+      {error && <Text accessibilityRole="alert" style={{ color: c.statusDanger, fontSize: fontSize.primary }}>{t(error)}</Text>}
       <DialogButtons view={view} busy={busy} close={() => setDialog(null)} submit={submit}
-        disabled={dialog === 'labels' && !draft.trim()} label={dialog === 'archive' ? '归档' : dialog === 'labels' ? '添加标签' : '保存'} />
+        disabled={dialog === 'labels' && !draft.trim()} label={dialog === 'archive' ? t('archive') : dialog === 'labels' ? t('addLabel') : t('save')} />
     </ActionDialog>}
   </View>;
 }

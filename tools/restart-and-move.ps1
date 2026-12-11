@@ -18,7 +18,12 @@ function IsRunning([int]$processId) {
 function ShowFailure {
     try {
         $popup = New-Object -ComObject WScript.Shell
-        $null = $popup.Popup("未完成移动。请查看日志。`n$(Join-Path $state 'last-move.log')", 15, '工作区移动', 48)
+        $logPath = Join-Path $state 'last-move.log'
+        if ($env:PASEO_MOVE_LANGUAGE -eq 'zh') {
+            $null = $popup.Popup("未完成移动。请查看日志。`n$logPath", 15, '工作区移动', 48)
+        } else {
+            $null = $popup.Popup("The move did not finish. See the log for details.`n$logPath", 15, 'Move workspace', 48)
+        }
     } catch {}
 }
 

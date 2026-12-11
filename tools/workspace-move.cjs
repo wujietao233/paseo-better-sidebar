@@ -7,11 +7,15 @@ function registryFile(home, name) {
   return path.join(home, 'projects', name + '.json');
 }
 
+function moveError(code, message) {
+  return Object.assign(new Error(message), { moveError: code });
+}
+
 function readIndex(home, name) {
   const file = registryFile(home, name);
   const raw = fs.readFileSync(file, 'utf8');
   const entries = JSON.parse(raw.replace(/^\uFEFF/, ''));
-  if (!Array.isArray(entries)) throw new Error('Paseo 的项目索引格式不受支持。');
+  if (!Array.isArray(entries)) throw moveError('invalidIndex', 'Paseo 的项目索引格式不受支持。');
   return { file, raw, entries };
 }
 
@@ -26,14 +30,14 @@ function projectInfo(project) {
 function inspect(home, workspaceId) {
   const index = readIndex(home, 'workspaces');
   const workspace = index.entries.find(entry => entry.workspaceId === workspaceId);
-  if (!workspace || workspace.archivedAt) throw new Error('工作区已归档或不存在。');
-  if (workspace.kind !== 'directory') throw new Error('此版本支持迁移普通目录工作区。');
+  if (!workspace || workspace.archivedAt) throw moveError('workspaceMissing', '工作区已归档或不存在。');
+  if (workspace.kind !== 'directory') throw moveError('directoryRequired', '此版本支持迁移普通目录工作区。');
   if (workspace.parentWorkspaceId || index.entries.some(entry => entry.parentWorkspaceId === workspaceId)) {
-    throw new Error('此工作区关联了父级或子级工作区，暂不支持单独移动。');
+    throw moveError('linkedWorkspace', '此工作区关联了父级或子级工作区，暂不支持单独移动。');
   }
   const projects = readIndex(home, 'projects').entries.filter(project => !project.archivedAt);
   const current = projects.find(project => project.projectId === workspace.projectId);
-  if (!current) throw new Error('找不到工作区当前所属的项目。');
+  if (!current) throw moveError('currentProjectMissing', '找不到工作区当前所属的项目。');
   return {
     index, workspace, current: projectInfo(current),
     projects: projects.filter(project => project.projectId !== current.projectId && project.kind === 'non_git')

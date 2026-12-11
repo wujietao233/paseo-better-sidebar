@@ -4,6 +4,7 @@ import { useHosts, useProject, useProjects, useWorkspaces, type PluginSidebarVie
 import { copyText, Icon, ScrollView as PaseoScrollView, useToast } from '@getpaseo/plugin/client/ui';
 import { activityTimestamp, latestActivity } from '../shared/activity';
 import { ContextMenu, type MenuPoint } from './context-menu';
+import { useSidebarText } from './messages';
 import { useWorkspaceReplyTimes } from './reply-times';
 import { FeedbackPressable, InterfaceText, projectColor, SidebarDetail, sidebarListStyles, sidebarRowMetrics, workspaceStatusColor } from './visuals';
 import { WorkspaceRow } from './workspace-row';
@@ -13,12 +14,8 @@ const SidebarScrollView = PaseoScrollView ?? NativeScrollView;
 const noWorkspaces: readonly WorkspaceRef[] = [];
 const projectStatuses = ['needs_input', 'failed', 'running', 'attention'] as const;
 type ProjectStatus = typeof projectStatuses[number];
-const sortOptions = [
-  { id: 'activity', label: '最近会话活动' },
-  { id: 'prompt', label: '最后发送时间' },
-  { id: 'created', label: '创建时间' },
-] as const;
-type SortMode = typeof sortOptions[number]['id'];
+const sortOptions = ['activity', 'prompt', 'created'] as const;
+type SortMode = typeof sortOptions[number];
 const projectStatusKey = (projectKey: string, status: ProjectStatus) => JSON.stringify([projectKey, status]);
 
 function ProjectSection({ reference, items, status, open, setOpen, online, view, replyFor, now, showReplyTime, selection, startSelection }: {
@@ -35,13 +32,14 @@ function ProjectSection({ reference, items, status, open, setOpen, online, view,
   selection?: WorkspaceSelection;
   startSelection(reference: WorkspaceRef): void;
 }) {
+  const { t } = useSidebarText();
   const project = useProject(reference);
   const toast = useToast();
   const row = useRef<View>(null);
   const [hovered, setHovered] = useState(false);
   const [menu, setMenu] = useState<MenuPoint | null>(null);
   const c = view.theme.colors;
-  const title = project?.displayName || '未命名项目';
+  const title = project?.displayName || t('unnamedProject');
   const { rowHeight, iconSize, actionWidth, titleSize } = sidebarRowMetrics(view.layout);
   const selectedCount = selection ? items.filter(item => selection.selected.has(item.key)).length : 0;
   const checked = selectedCount === 0 ? false : selectedCount === items.length ? true : 'mixed';
@@ -67,27 +65,27 @@ function ProjectSection({ reference, items, status, open, setOpen, online, view,
         <InterfaceText numberOfLines={1} style={[sidebarListStyles.title, { color: c.foregroundMuted, fontSize: titleSize }]}>{title}</InterfaceText>
       </FeedbackPressable>
       {selection ? <FeedbackPressable theme={view.theme} accessibilityRole="checkbox"
-        accessibilityLabel={`选择“${title}”中的全部工作区`} accessibilityState={{ checked }}
+        accessibilityLabel={t('selectProjectWorkspaces', { title })} accessibilityState={{ checked }}
         disabled={selection.busy || !items.length} onPress={() => selection.toggle(items)}
         style={[sidebarListStyles.action, { width: actionWidth, opacity: items.length ? 1 : 0.4 }]}>
         <SelectionMark checked={checked} size={16} color={checked ? c.accent : c.foregroundMuted} />
       </FeedbackPressable> : <>
         <FeedbackPressable theme={view.theme} accessibilityRole="button"
-          accessibilityLabel={`在“${title}”中新建工作区`}
+          accessibilityLabel={t('newWorkspaceInProject', { title })}
           disabled={!online || !project} onPress={openNewWorkspace}
           style={[sidebarListStyles.action, { width: actionWidth, opacity: online && project ? 1 : 0.5 }]}>
           <Icon name="Plus" size={view.layout.compact ? 17 : 14} color={c.foregroundMuted} />
         </FeedbackPressable>
-        <FeedbackPressable theme={view.theme} accessibilityRole="button" accessibilityLabel={`“${title}”的项目操作`}
+        <FeedbackPressable theme={view.theme} accessibilityRole="button" accessibilityLabel={t('actionsForProject', { title })}
           accessibilityState={{ expanded: menu !== null }} disabled={!project} style={[sidebarListStyles.action, { width: actionWidth }]}
           onPress={() => row.current?.measureInWindow((x, y, width, height) => setMenu({ x: x + width - 208, y: y + height }))}>
           <Icon name="EllipsisVertical" size={view.layout.compact ? 17 : 14} color={c.foregroundMuted} />
         </FeedbackPressable>
       </>}
     </View>
-    {!selection && menu && project && <ContextMenu view={view} anchor={menu} close={() => setMenu(null)} label="项目操作" actions={[
-      { id: 'new', label: '新建工作区', disabled: !online, onSelect: openNewWorkspace },
-      { id: 'path', label: '复制项目目录', onSelect: () => { void copyText(project.rootPath).catch(() => toast.error('暂时无法复制项目目录。')); } },
+    {!selection && menu && project && <ContextMenu view={view} anchor={menu} close={() => setMenu(null)} label={t('projectActions')} actions={[
+      { id: 'new', label: t('newWorkspace'), disabled: !online, onSelect: openNewWorkspace },
+      { id: 'path', label: t('copyProjectDirectory'), onSelect: () => { void copyText(project.rootPath).catch(() => toast.error(t('copyProjectDirectoryFailed'))); } },
     ]} />}
     {open && items.map(item =>
       <WorkspaceRow key={item.key} reference={item} view={view} replyFor={replyFor} now={now} showReplyTime={showReplyTime}
@@ -97,6 +95,7 @@ function ProjectSection({ reference, items, status, open, setOpen, online, view,
 }
 
 export function WorkspaceSidebar(view: PluginSidebarViewProps) {
+  const { t } = useSidebarText();
   const hosts = useHosts();
   const { selection, start, stop, apply } = useWorkspaceSelection();
   const [host, setHost] = useState<string | null>(null);
@@ -151,27 +150,27 @@ export function WorkspaceSidebar(view: PluginSidebarViewProps) {
     <SidebarScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={sidebarListStyles.list}
       nestedScrollEnabled keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       {!selection && <View ref={header} collapsable={false} style={[sidebarListStyles.row, { minHeight: rowHeight, paddingLeft: 8, paddingRight: 4 }]}>
-        <View accessibilityRole="header" accessibilityLabel="Workspaces" style={{ flex: 1, minWidth: 0 }}>
-          <SidebarDetail label={host ? `Workspaces · ${visibleHosts[0]?.label ?? host}` : 'Workspaces'} color={c.foregroundMuted} fontSize={detailSize} />
+        <View accessibilityRole="header" accessibilityLabel={t('workspaces')} style={{ flex: 1, minWidth: 0 }}>
+          <SidebarDetail label={host ? t('workspacesOnHost', { host: visibleHosts[0]?.label ?? host }) : t('workspaces')} color={c.foregroundMuted} fontSize={detailSize} />
         </View>
-        <FeedbackPressable theme={view.theme} accessibilityRole="button" accessibilityLabel="多选工作区"
+        <FeedbackPressable theme={view.theme} accessibilityRole="button" accessibilityLabel={t('selectWorkspaces')}
           onPress={() => start()} style={[sidebarListStyles.action, { width: actionWidth }]}>
           <Icon name="ListChecks" size={view.layout.compact ? 17 : 14} color={c.foregroundMuted} />
         </FeedbackPressable>
-        <FeedbackPressable theme={view.theme} accessibilityRole="button" accessibilityLabel="侧栏显示选项"
+        <FeedbackPressable theme={view.theme} accessibilityRole="button" accessibilityLabel={t('displayOptions')}
           accessibilityState={{ expanded: menu !== null }} style={[sidebarListStyles.action, { width: actionWidth }]}
           onPress={() => header.current?.measureInWindow((x, y, width, height) => setMenu({ x: x + width - 208, y: y + height }))}>
           <Icon name="SlidersHorizontal" size={view.layout.compact ? 16 : 14} color={c.foregroundMuted} />
         </FeedbackPressable>
       </View>}
-      {!selection && menu && <ContextMenu view={view} anchor={menu} close={() => setMenu(null)} label="侧栏显示选项" actions={[
-        { id: 'reply-time', label: showReplyTime ? '隐藏会话活动时间' : '显示会话活动时间', onSelect: () => setShowReplyTime(value => !value) },
+      {!selection && menu && <ContextMenu view={view} anchor={menu} close={() => setMenu(null)} label={t('displayOptions')} actions={[
+        { id: 'reply-time', label: t(showReplyTime ? 'hideActivityTime' : 'showActivityTime'), onSelect: () => setShowReplyTime(value => !value) },
         ...sortOptions.map(option => ({
-          id: 'sort-' + option.id,
-          label: (option.id === sort ? '✓ ' : '') + option.label,
-          onSelect: () => setSort(option.id),
+          id: 'sort-' + option,
+          label: (option === sort ? '✓ ' : '') + t(option),
+          onSelect: () => setSort(option),
         })),
-        ...[{ serverId: null, label: '全部主机' }, ...hosts].map(entry => ({
+        ...[{ serverId: null, label: t('allHosts') }, ...hosts].map(entry => ({
           id: entry.serverId ?? 'all-hosts',
           label: entry.serverId === host ? `✓ ${entry.label}` : entry.label,
           onSelect: () => setHost(entry.serverId),
@@ -192,7 +191,7 @@ export function WorkspaceSidebar(view: PluginSidebarViewProps) {
         </View>;
       })}
       {!orderedProjects.length && <View style={{ padding: 8 }}>
-        <InterfaceText style={{ color: c.foregroundMuted, fontSize: titleSize }}>暂无工作区</InterfaceText>
+        <InterfaceText style={{ color: c.foregroundMuted, fontSize: titleSize }}>{t('noWorkspaces')}</InterfaceText>
       </View>}
     </SidebarScrollView>
   </View>;

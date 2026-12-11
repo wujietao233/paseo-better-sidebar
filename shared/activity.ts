@@ -35,15 +35,3 @@ export async function findLastReply(timeline: Pick<PaseoAgentTimelineHandle, 're
     cursor = page.startCursor;
   }
 }
-
-export function replyTime(timestamp: number | undefined, now: number): string {
-  if (timestamp === undefined) return '—';
-  if (!timestamp) return '暂无回复';
-  const seconds = Math.max(0, (now - timestamp) / 1000);
-  if (seconds < 60) return '刚刚';
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
-  if (seconds < 604800) return `${Math.floor(seconds / 86400)} 天前`;
-  if (seconds < 31536000) return `${Math.floor(seconds / 604800)} 周前`;
-  return `${Math.floor(seconds / 31536000)} 年前`;
-}

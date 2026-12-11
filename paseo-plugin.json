@@ -2,6 +2,7 @@
   "id": "paseo-better-sidebar",
   "name": "Better Sidebar",
   "description": "Sort workspaces by recent conversation activity and move local Windows workspaces between projects.",
+  "media": ["assets/sidebar-en.png"],
   "translations": {
     "zh-CN": {
       "name": "侧边栏增强",

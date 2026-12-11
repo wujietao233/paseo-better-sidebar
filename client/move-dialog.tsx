@@ -1,19 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useRpc, type PluginSidebarViewProps, type WorkspaceRef } from '@getpaseo/plugin/client';
-import { moveOptions, moveStatus, moveWorkspace } from '../shared/move';
+import { moveOptions, moveStatus, moveWorkspace, type MoveErrorCode } from '../shared/move';
 import { ActionDialog, DialogButtons } from './action-dialog';
+import { useSidebarText } from './messages';
 import { FeedbackPressable, InterfaceText as Text, sidebarFontSizes } from './visuals';
+
+type MoveDialogError = { key: `moveErrors.${MoveErrorCode}` | 'loadProjectsFailed' | 'startMoveFailed'; detail?: string };
 
 export function MoveDialog({ reference, view, title, close }: {
   reference: WorkspaceRef; view: PluginSidebarViewProps; title: string; close(): void;
 }) {
+  const { t, language } = useSidebarText();
   const load = useRpc(moveOptions);
   const move = useRpc(moveWorkspace);
   const getStatus = useRpc(moveStatus);
-  const [plan, setPlan] = useState<Awaited<ReturnType<typeof load>> | null>(null);
+  const [plan, setPlan] = useState<Exclude<Awaited<ReturnType<typeof load>>, { error: MoveErrorCode }> | null>(null);
   const [target, setTarget] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<MoveDialogError | null>(null);
   const [busy, setBusy] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const [completed, setCompleted] = useState(false);
@@ -23,8 +27,13 @@ export function MoveDialog({ reference, view, title, close }: {
   const fontSize = sidebarFontSizes(view.layout.compact);
   useEffect(() => {
     let active = true;
-    void load({ hostId, workspaceId }).then(result => { if (active) setPlan(result); })
-      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : '无法读取目标项目。'); });
+    void load({ hostId, workspaceId }).then(result => {
+      if (!active) return;
+      if ('error' in result) setError({ key: `moveErrors.${result.error}` });
+      else setPlan(result);
+    }).catch(reason => {
+      if (active) setError({ key: 'loadProjectsFailed', detail: reason instanceof Error ? reason.message : undefined });
+    });
     return () => { active = false; };
   }, [load, hostId, workspaceId]);
   useEffect(() => {
@@ -36,7 +45,7 @@ export function MoveDialog({ reference, view, title, close }: {
         const result = await getStatus({ jobId: id });
         if (!active) return;
         if (result.status !== 'running') {
-          if (result.status === 'failed') setError(result.message);
+          if (result.status === 'failed') setError({ key: `moveErrors.${result.error}` });
           else setCompleted(true);
           setJobId(null);
           return;
@@ -55,29 +64,30 @@ export function MoveDialog({ reference, view, title, close }: {
     setBusy(true);
     setError(null);
     try {
-      const result = await move({ hostId, workspaceId, sourceProjectId: plan.current.id, targetProjectId: target });
-      if (result.scheduled) setJobId(result.jobId);
+      const result = await move({ hostId, workspaceId, sourceProjectId: plan.current.id, targetProjectId: target, language });
+      if ('error' in result) setError({ key: `moveErrors.${result.error}` });
+      else if (result.scheduled) setJobId(result.jobId);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '无法启动移动任务。');
+      setError({ key: 'startMoveFailed', detail: reason instanceof Error ? reason.message : undefined });
     } finally {
       pending.current = false;
       setBusy(false);
     }
   }
 
-  return <ActionDialog view={view} open busy={busy} close={close} title="移动到项目">
+  return <ActionDialog view={view} open busy={busy} close={close} title={t('moveToProject')}>
     {jobId || completed ? <>
       <Text accessibilityRole="alert" style={{ color: c.foreground, fontSize: fontSize.primary }}>
-        {completed ? '工作区已移动。' : '正在准备移动。Paseo 将退出并重新打开。'}
+        {t(completed ? 'moved' : 'moving')}
       </Text>
       <FeedbackPressable theme={view.theme} accessibilityRole="button" onPress={close} style={{ padding: 8, alignSelf: 'flex-end' }}>
-        <Text style={{ color: c.foreground, fontSize: fontSize.primary }}>关闭</Text>
+        <Text style={{ color: c.foreground, fontSize: fontSize.primary }}>{t('close')}</Text>
       </FeedbackPressable>
     </> : <>
-      {!plan && !error && <ActivityIndicator accessibilityLabel="正在读取项目" color={c.accent} />}
+      {!plan && !error && <ActivityIndicator accessibilityLabel={t('loadingProjects')} color={c.accent} />}
       {plan && <>
-        <Text style={{ color: c.foreground, fontSize: fontSize.primary }}>移动“{title}”及其全部标签页。当前项目为 {plan.current.name}。</Text>
-        <Text selectable style={{ color: c.foregroundMuted, fontSize: fontSize.secondary }}>继续使用原工作目录 {plan.directory}</Text>
+        <Text style={{ color: c.foreground, fontSize: fontSize.primary }}>{t('moveSummary', { title, project: plan.current.name })}</Text>
+        <Text selectable style={{ color: c.foregroundMuted, fontSize: fontSize.secondary }}>{t('keepDirectory', { directory: plan.directory })}</Text>
         <View style={{ gap: 4 }}>
           {plan.projects.map(project => <FeedbackPressable key={project.id} theme={view.theme} disabled={busy}
             accessibilityRole="radio" accessibilityState={{ checked: project.id === target }} onPress={() => setTarget(project.id)}
@@ -87,11 +97,13 @@ export function MoveDialog({ reference, view, title, close }: {
           </FeedbackPressable>)}
         </View>
         <Text style={{ color: c.foregroundMuted, fontSize: fontSize.secondary }}>
-          {plan.projects.length ? '确认后将重启本机 Paseo，并备份工作区索引。请先结束本机正在运行的对话。' : '本机没有其他可用的普通目录项目。'}
+          {t(plan.projects.length ? 'moveWarning' : 'noTargetProjects')}
         </Text>
       </>}
-      {error && <Text accessibilityRole="alert" style={{ color: c.statusDanger, fontSize: fontSize.primary }}>{error}</Text>}
-      <DialogButtons view={view} busy={busy} disabled={!target} close={close} submit={() => { void submit(); }} label="移动并重启" />
+      {error && <Text accessibilityRole="alert" style={{ color: c.statusDanger, fontSize: fontSize.primary }}>
+        {t(error.key)}{error.detail ? ` ${error.detail}` : ''}
+      </Text>}
+      <DialogButtons view={view} busy={busy} disabled={!target} close={close} submit={() => { void submit(); }} label={t('moveAndRestart')} />
     </>}
   </ActionDialog>;
 }

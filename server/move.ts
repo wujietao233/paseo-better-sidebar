@@ -4,42 +4,63 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import type { PluginHandlerContext } from '@getpaseo/plugin/server';
+import { moveErrorCode, type MoveErrorCode } from '../shared/move';
 
 type Source = { hostId: string; workspaceId: string };
-type Move = Source & { sourceProjectId: string; targetProjectId: string; waitForIdle?: boolean };
+type Move = Source & { sourceProjectId: string; targetProjectId: string; waitForIdle?: boolean; language?: 'en' | 'zh' };
 type Project = { id: string; name: string; directory: string };
 type Plan = { workspace: { cwd: string }; current: Project; projects: Project[] };
 let scheduled = false;
 let queuedMove: ReturnType<typeof setTimeout> | undefined;
 const waitMs = 15 * 60 * 1000;
-type MoveStatus = { status: 'running' } | { status: 'completed' } | { status: 'failed'; message: string };
+type MoveStatus = { status: 'running' } | { status: 'completed' } | { status: 'failed'; error: MoveErrorCode };
 let lastJob: { id: string; result: MoveStatus } | undefined;
+
+class MoveError extends Error {
+  constructor(readonly moveError: MoveErrorCode) {
+    super(moveError);
+  }
+}
+
+export function withMoveError<Input, Output>(handler: (input: Input, context: PluginHandlerContext) => Promise<Output>) {
+  return async (input: Input, context: PluginHandlerContext): Promise<Output | { error: MoveErrorCode }> => {
+    try {
+      return await handler(input, context);
+    } catch (error) {
+      if (error instanceof Error && 'moveError' in error) {
+        const parsed = moveErrorCode.safeParse(error.moveError);
+        if (parsed.success) return { error: parsed.data };
+      }
+      throw error;
+    }
+  };
+}
 
 export async function getMoveStatus({ jobId }: { jobId: string }): Promise<MoveStatus> {
   if (lastJob?.id === jobId) return lastJob.result;
-  return { status: 'failed', message: '无法查询这次移动。请在侧栏确认工作区归属。' };
+  return { status: 'failed', error: 'statusUnavailable' };
 }
 
 async function runtime(source: Source, { paseo }: PluginHandlerContext) {
   if ((await paseo.hosts.list()).self.serverId !== source.hostId) {
-    throw new Error('请在工作区所属的 Windows 主机上移动。');
+    throw new MoveError('wrongHost');
   }
   const home = process.env.PASEO_HOME;
   const exe = process.execPath;
   if (process.platform !== 'win32' || !home || !isAbsolute(home) || basename(exe).toLowerCase() !== 'paseo.exe') {
-    throw new Error('此功能需要本机的 Paseo Windows 桌面版。');
+    throw new MoveError('windowsRequired');
   }
   const config = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
   const root: unknown = config.plugins?.['paseo-better-sidebar']?.path;
-  if (typeof root !== 'string' || !isAbsolute(root)) throw new Error('工作区移动需要以默认 ID 安装侧边栏增强。');
+  if (typeof root !== 'string' || !isAbsolute(root)) throw new MoveError('defaultIdRequired');
   const moveTool = join(root, 'tools', 'workspace-move.cjs');
   const launcher = join(root, 'tools', 'restart-and-move.ps1');
   const state = join(root, '.migration');
   const lock = JSON.parse(readFileSync(join(home, 'paseo.pid'), 'utf8'));
   if (!lock.desktopManaged || lock.serverId !== source.hostId || !Number.isSafeInteger(lock.pid) || lock.pid < 1) {
-    throw new Error('无法确认当前桌面守护进程。');
+    throw new MoveError('daemonUnverified');
   }
-  if (!existsSync(moveTool) || !existsSync(launcher)) throw new Error('找不到项目目录中的迁移工具。');
+  if (!existsSync(moveTool) || !existsSync(launcher)) throw new MoveError('toolsMissing');
   const tool = createRequire(moveTool)(moveTool) as { inspect(home: string, workspaceId: string): Plan };
   return { home, exe, moveTool, launcher, state, supervisor: lock.pid as number, plan: tool.inspect(home, source.workspaceId) };
 }
@@ -53,7 +74,7 @@ async function moveRuntime(source: Move, context: PluginHandlerContext) {
   const result = await runtime(source, context);
   if (result.plan.current.id !== source.sourceProjectId
     || !result.plan.projects.some(project => project.id === source.targetProjectId)) {
-    throw new Error('项目归属或目标已变化，请重新预览。');
+    throw new MoveError('planChanged');
   }
   return result;
 }
@@ -92,6 +113,7 @@ async function startMove(source: Move, { home, exe, supervisor, moveTool, launch
       PASEO_MOVE_WORKSPACE: source.workspaceId,
       PASEO_MOVE_SOURCE: source.sourceProjectId,
       PASEO_MOVE_TARGET: source.targetProjectId,
+      PASEO_MOVE_LANGUAGE: source.language ?? 'en',
     },
     cwd: dirname(launcher),
   });
@@ -105,9 +127,7 @@ async function startMove(source: Move, { home, exe, supervisor, moveTool, launch
     const lastLine = lines[0]?.startsWith(job.id + ' ') ? lines.at(-1) : undefined;
     job.result = code === 0 && lastLine === '工作区索引已更新。'
       ? { status: 'completed' }
-      : { status: 'failed', message: lastLine?.startsWith('错误：')
-        ? lastLine.slice('错误：'.length)
-        : `移动程序提前退出（退出码 ${code ?? '未知'}）。请查看 .migration/last-move.log。` };
+      : { status: 'failed', error: 'processFailed' };
   });
   await new Promise<void>((resolve, reject) => {
     child.once('spawn', resolve);
@@ -154,7 +174,7 @@ export function cancelQueuedMove() {
 }
 
 export async function scheduleMove(source: Move, context: PluginHandlerContext) {
-  if (scheduled) throw new Error('已有移动任务正在处理。');
+  if (scheduled) throw new MoveError('alreadyScheduled');
   scheduled = true;
   try {
     const configuration = await moveRuntime(source, context);
@@ -162,7 +182,7 @@ export async function scheduleMove(source: Move, context: PluginHandlerContext) 
       const jobId = await startMove(source, configuration);
       return { scheduled: true as const, jobId };
     }
-    if (!source.waitForIdle) throw new Error('本机仍有对话正在运行，请等这些对话结束后再移动。');
+    if (!source.waitForIdle) throw new MoveError('agentsRunning');
     const expires = Date.now() + waitMs;
     const expiresAt = new Date(expires).toISOString();
     const { state } = configuration;
