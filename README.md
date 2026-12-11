@@ -1,26 +1,34 @@
-# 侧边栏增强
+# Better Sidebar
 
-适用于 Paseo 0.20.2。插件注册一个可独立选择的侧栏视图。在「设置 → 侧边栏 → 侧边栏视图」里选择「侧边栏增强」。
+[简体中文](README.zh-CN.md)
 
-界面跟随 Paseo 的语言设置。选择「系统」时随系统语言，中文环境显示简体中文，其余语言使用英文。
+Better Sidebar adds a workspace view for Paseo 0.20.2 or later. After installation, choose **Better Sidebar** under **Settings → Sidebar → Sidebar view**.
 
-- 按主机和项目显示工作区。每个项目内优先显示置顶项，再按用户最后发送和模型最后回复中较新的时间排序。首条请求发送后即参与排序，收到非空模型回复后，行末时间会从「发送」切换为「回复」。显示菜单也可选最后发送时间或创建时间。
-- 「移动到项目」用于改变本机 Windows 普通目录工作区的项目归属。确认后会重启桌面版 Paseo，并将备份保存在插件安装目录下的 `.migration` 中。
+## Features
 
-本机插件宿主上的 Codex、DeepSeek Harness 和 OpenCode 用原始会话文件补齐历史回复时间。其他主机使用 Paseo 时间线，历史重放的时间精度取决于该主机提供的数据。
+- Browse workspaces by host and project. Pinned workspaces appear first. Within each project, the default order uses the latest prompt or assistant reply, whichever came later. The timestamp updates during the first turn. The display menu also offers sorting by last prompt or creation time.
+- Select multiple workspaces to pin, unpin, or archive them together.
+- On Paseo for Windows, move a local directory workspace between projects. The move preserves the working directory and saves an index backup under `.migration` in the plugin directory. Confirming the move restarts Paseo.
+- Use the sidebar in English or Simplified Chinese. Better Sidebar follows Paseo's language setting and falls back to English for other languages. Select **System** in Paseo to follow your device language.
 
-工作区支持批量置顶、取消置顶和归档。
+The plugin reads local Codex, DeepSeek Harness, and OpenCode session files to recover historical reply times. On other hosts, historical time accuracy depends on the timeline data supplied by Paseo.
 
-Paseo 的公开侧栏插件接口保留应用外层的导航和页脚。增强视图有自己的列表。原生已读／未读菜单、归档撤销、原生行快捷键和 PR 等行内信息仍可在默认视图中使用。
+Switch back to Paseo's default view for its read and unread controls, archive undo, workspace row shortcuts, and inline pull request information.
 
-## 本地安装
+## Installation
 
-    paseo plugin install git:wujietao233/paseo-better-sidebar --ref v0.1.1
+```bash
+paseo plugin install git:wujietao233/paseo-better-sidebar --ref v0.1.1
+```
 
-从 Git 安装时，守护进程需能调用 npm。Paseo 使用提交的锁文件安装编译所需依赖，并跳过依赖的生命周期脚本。
+The Paseo daemon needs npm on its command path. Git installations use the committed lockfile to install build dependencies with dependency lifecycle scripts disabled.
 
-开发时可运行 npm run typecheck 和 npm test。使用支持原生 TypeScript 类型剥离的 Node.js 22.18+ 或 Node.js 24 来运行测试。
+## Development
 
-## 来源
+Run `npm ci --ignore-scripts` to install the locked dependencies, then run `npm run typecheck` and `npm test`. The tests use Node.js native TypeScript type stripping and require Node.js 22.18+ or Node.js 24.
 
-部分侧栏交互源自 Cocean001 的 Conversation folders。上游 package.json 将该源码标记为 MIT。[上游仓库](https://github.com/Cocean001/paseo-conversation-folders)
+To load a local checkout, run `paseo plugin install "<absolute-path-to-checkout>"`.
+
+## Credits
+
+Some sidebar interactions come from Cocean001's Conversation Folders, whose package metadata lists the MIT license. [Upstream repository](https://github.com/Cocean001/paseo-conversation-folders) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
